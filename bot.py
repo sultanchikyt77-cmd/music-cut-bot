@@ -8,7 +8,7 @@ from telegram.ext import ApplicationBuilder, MessageHandler, filters, ContextTyp
 TOKEN = os.environ["BOT_TOKEN"]
 CHANNEL = os.environ["CHANNEL_ID"]
 CHANNEL_LINK = os.environ.get("CHANNEL_LINK") or (
-    "https://t.me/" + CHANNEL.lstrip("@") if CHANNEL.startswith("@") else ""
+    "t.me/" + CHANNEL.lstrip("@") if CHANNEL.startswith("@") else ""
 )
 VOICE_CAPTION = "#Прослушка❤️‍🔥"
 
@@ -43,7 +43,6 @@ async def handle(update: Update, context: ContextTypes.DEFAULT_TYPE):
         file_name = getattr(f, "file_name", None) or ""
         stem, ext = os.path.splitext(file_name)
         title = clean(getattr(f, "title", None)) or clean(stem) or "Music"
-        performer = clean(getattr(f, "performer", None))
 
         tg_file = await f.get_file()
         with tempfile.TemporaryDirectory() as d:
@@ -62,14 +61,13 @@ async def handle(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 )
             await msg.reply_text("Voice yuborildi, to'liq qo'shiq yuklanmoqda...")
 
-            # 2) to'liq qo'shiq
+            # 2) to'liq qo'shiq: ijrochi o'rniga kanal havolasi
             with open(src, "rb") as full:
                 await context.bot.send_audio(
                     chat_id=CHANNEL,
                     audio=full,
                     title=title,
-                    performer=performer,
-                    caption=CHANNEL_LINK or None,
+                    performer=CHANNEL_LINK or None,
                     filename=title + (ext or ".mp3"),
                     read_timeout=120,
                     write_timeout=120,
