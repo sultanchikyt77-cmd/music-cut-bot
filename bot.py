@@ -1,5 +1,5 @@
-
 import os
+import re
 import subprocess
 import tempfile
 from telegram import Update
@@ -7,6 +7,30 @@ from telegram.ext import ApplicationBuilder, MessageHandler, filters, ContextTyp
 
 TOKEN = os.environ["BOT_TOKEN"]
 CHANNEL = os.environ["CHANNEL_ID"]
+CHANNEL_LINK = os.environ.get("CHANNEL_LINK") or (
+    "https://t.me/" + CHANNEL.lstrip("@") if CHANNEL.startswith("@") else ""
+)
+VOICE_CAPTION = "#Прослушка❤️‍🔥"
+
+JUNK_WORDS = (
+    r"official|video|audio|lyrics?|clip|mp3|download|music|"
+    r"скачать|музыка|клип|канал|telegram|tg|kanal"
+)
+
+
+def clean(text):
+    if not text:
+        return None
+    t = re.sub(r"https?://\S+|t\.me/\S+|www\.\S+", " ", text)
+    t = re.sub(r"@\w+", " ", t)
+    t = re.sub(
+        r"[\(\[\{][^\)\]\}]*\b(" + JUNK_WORDS + r")\b[^\)\]\}]*[\)\]\}]",
+        " ", t, flags=re.I,
+    )
+    t = re.sub(r"\b(" + JUNK_WORDS + r")\b", " ", t, flags=re.I)
+    t = t.replace("_", " ")
+    t = re.sub(r"\s{2,}", " ", t).strip(" -–—|•·,.:;")
+    return t or None
 
 
 async def handle(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -16,6 +40,11 @@ async def handle(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
     await msg.reply_text("Kesilmoqda...")
     try:
+        file_name = getattr(f, "file_name", None) or ""
+        stem, ext = os.path.splitext(file_name)
+        title = clean(getattr(f, "title", None)) or clean(stem) or "Music"
+        performer = clean(getattr(f, "performer", None))
+
         tg_file = await f.get_file()
         with tempfile.TemporaryDirectory() as d:
             src = os.path.join(d, "in")
@@ -26,19 +55,22 @@ async def handle(update: Update, context: ContextTypes.DEFAULT_TYPE):
                  "-c:a", "libopus", "-b:a", "48k", "-ar", "48000", "-ac", "1", out],
                 check=True, capture_output=True,
             )
-            # 1) 30 soniyalik ovozli xabar
+            # 1) 30 soniyalik voice
             with open(out, "rb") as fh:
-                await context.bot.send_voice(chat_id=CHANNEL, voice=fh)
+                await context.bot.send_voice(
+                    chat_id=CHANNEL, voice=fh, caption=VOICE_CAPTION
+                )
             await msg.reply_text("Voice yuborildi, to'liq qo'shiq yuklanmoqda...")
 
-            # 2) musiqaning to'liq varianti
+            # 2) to'liq qo'shiq
             with open(src, "rb") as full:
                 await context.bot.send_audio(
                     chat_id=CHANNEL,
                     audio=full,
-                    title=getattr(f, "title", None),
-                    performer=getattr(f, "performer", None),
-                    filename=getattr(f, "file_name", None) or "music.mp3",
+                    title=title,
+                    performer=performer,
+                    caption=CHANNEL_LINK or None,
+                    filename=title + (ext or ".mp3"),
                     read_timeout=120,
                     write_timeout=120,
                 )
