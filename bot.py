@@ -1,4 +1,3 @@
-import os
 import subprocess
 import tempfile
 from telegram import Update
@@ -25,8 +24,18 @@ async def handle(update: Update, context: ContextTypes.DEFAULT_TYPE):
                  "-c:a", "libopus", "-b:a", "48k", "-ar", "48000", "-ac", "1", out],
                 check=True, capture_output=True,
             )
+            # 1) 30 soniyalik ovozli xabar
             with open(out, "rb") as fh:
                 await context.bot.send_voice(chat_id=CHANNEL, voice=fh)
+
+        # 2) musiqaning to'liq varianti
+        if msg.audio:
+            await context.bot.send_audio(chat_id=CHANNEL, audio=f.file_id)
+        elif msg.voice:
+            await context.bot.send_voice(chat_id=CHANNEL, voice=f.file_id)
+        else:
+            await context.bot.send_document(chat_id=CHANNEL, document=f.file_id)
+
         await msg.reply_text("Kanalga yuborildi ✅")
     except Exception as e:
         await msg.reply_text(f"Xato: {e}")
