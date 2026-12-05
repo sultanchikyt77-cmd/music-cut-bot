@@ -14,23 +14,22 @@ async def handle(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not f:
         return
     await msg.reply_text("Kesilmoqda...")
-    tg_file = await f.get_file()
-    with tempfile.TemporaryDirectory() as d:
-        src = os.path.join(d, "in")
-        out = os.path.join(d, "cut.mp3")
-        await tg_file.download_to_drive(src)
-        subprocess.run(
-            ["ffmpeg", "-y", "-i", src, "-t", "30", "-acodec", "libmp3lame", out],
-            check=True,
-        )
-        with open(out, "rb") as fh:
-            await context.bot.send_audio(
-                chat_id=CHANNEL,
-                audio=fh,
-                title=getattr(f, "title", None),
-                performer=getattr(f, "performer", None),
+    try:
+        tg_file = await f.get_file()
+        with tempfile.TemporaryDirectory() as d:
+            src = os.path.join(d, "in")
+            out = os.path.join(d, "cut.ogg")
+            await tg_file.download_to_drive(src)
+            subprocess.run(
+                ["ffmpeg", "-y", "-i", src, "-t", "30", "-vn",
+                 "-c:a", "libopus", "-b:a", "48k", "-ar", "48000", "-ac", "1", out],
+                check=True, capture_output=True,
             )
-    await msg.reply_text("Kanalga yuborildi ✅")
+            with open(out, "rb") as fh:
+                await context.bot.send_voice(chat_id=CHANNEL, voice=fh)
+        await msg.reply_text("Kanalga yuborildi ✅")
+    except Exception as e:
+        await msg.reply_text(f"Xato: {e}")
 
 
 app = ApplicationBuilder().token(TOKEN).build()
