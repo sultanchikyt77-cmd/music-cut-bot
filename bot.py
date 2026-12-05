@@ -1,3 +1,5 @@
+
+import os
 import subprocess
 import tempfile
 from telegram import Update
@@ -27,16 +29,20 @@ async def handle(update: Update, context: ContextTypes.DEFAULT_TYPE):
             # 1) 30 soniyalik ovozli xabar
             with open(out, "rb") as fh:
                 await context.bot.send_voice(chat_id=CHANNEL, voice=fh)
+            await msg.reply_text("Voice yuborildi, to'liq qo'shiq yuklanmoqda...")
 
-        # 2) musiqaning to'liq varianti
-        if msg.audio:
-            await context.bot.send_audio(chat_id=CHANNEL, audio=f.file_id)
-        elif msg.voice:
-            await context.bot.send_voice(chat_id=CHANNEL, voice=f.file_id)
-        else:
-            await context.bot.send_document(chat_id=CHANNEL, document=f.file_id)
-
-        await msg.reply_text("Kanalga yuborildi ✅")
+            # 2) musiqaning to'liq varianti
+            with open(src, "rb") as full:
+                await context.bot.send_audio(
+                    chat_id=CHANNEL,
+                    audio=full,
+                    title=getattr(f, "title", None),
+                    performer=getattr(f, "performer", None),
+                    filename=getattr(f, "file_name", None) or "music.mp3",
+                    read_timeout=120,
+                    write_timeout=120,
+                )
+        await msg.reply_text("Hammasi kanalga yuborildi ✅")
     except Exception as e:
         await msg.reply_text(f"Xato: {e}")
 
