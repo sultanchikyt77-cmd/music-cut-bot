@@ -89,10 +89,15 @@ def full_caption():
     sub = "👉Kanalga obuna bo’ling"
     if CHANNEL_URL:
         sub = f'<a href="{CHANNEL_URL}">{sub}</a>'
-    return (
-        "<blockquote>Kunila yaxshi o’tsin…❤️‍🔥</blockquote>\n\n"
-        "Reaksiya bosish esdan chiqmasin ❤️\n\n" + sub
-    )
+    blank = "\u2800"
+    return "\n".join([
+        "<blockquote>Kunila yaxshi o’tsin…❤️‍🔥</blockquote>",
+        blank,
+        "Reaksiya bosish esdan chiqmasin❤️",
+        blank,
+        blank,
+        sub,
+    ])
 
 
 async def handle(update: Update, context: ContextTypes.DEFAULT_TYPE):
