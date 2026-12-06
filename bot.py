@@ -1,20 +1,26 @@
+import asyncio
 import os
 import re
 import subprocess
 import tempfile
+from array import array
+
 from telegram import Update
-from telegram.ext import (
-    ApplicationBuilder, CommandHandler, MessageHandler, filters, ContextTypes,
-)
+from telegram.constants import ParseMode
+from telegram.ext import ApplicationBuilder, MessageHandler, filters, ContextTypes
 
 TOKEN = os.environ["BOT_TOKEN"]
 CHANNEL = os.environ["CHANNEL_ID"]
-TAG_FILE_ID = os.environ.get("TAG_FILE_ID")
-TAG_AT_MS = int(float(os.environ.get("TAG_AT", "4")) * 1000)
-CHANNEL_LINK = os.environ.get("CHANNEL_LINK") or (
-    "t.me/" + CHANNEL.lstrip("@") if CHANNEL.startswith("@") else ""
+CLIP_SECONDS = 45
+
+CHANNEL_URL = os.environ.get("CHANNEL_LINK") or (
+    "https://t.me/" + CHANNEL.lstrip("@") if CHANNEL.startswith("@") else ""
 )
-VOICE_CAPTION = "#Прослушка❤️‍🔥"
+if CHANNEL_URL and not CHANNEL_URL.startswith("http"):
+    CHANNEL_URL = "https://" + CHANNEL_URL
+PERFORMER = CHANNEL_URL.replace("https://", "").replace("http://", "")
+
+VOICE_TEXT = "👇To’liq mp3 pastda"
 
 JUNK_WORDS = (
     r"official|video|audio|lyrics?|clip|mp3|download|music|"
@@ -37,20 +43,56 @@ def clean(text):
     return t or None
 
 
-async def tag_reply(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    r = update.message.reply_to_message
-    f = r and (r.voice or r.audio)
-    if f:
-        await update.message.reply_text("TAG_FILE_ID:\n" + f.file_id)
-    else:
-        await update.message.reply_text(
-            "Ovozli xabarga reply qilib /tag deb yozing."
-        )
+def best_start(path, dur=CLIP_SECONDS):
+    """Eng baland (naqorot) qismning boshlanish soniyasi."""
+    raw = subprocess.run(
+        ["ffmpeg", "-v", "error", "-i", path, "-vn", "-ac", "1",
+         "-ar", "8000", "-f", "s16le", "-"],
+        capture_output=True, check=True,
+    ).stdout
+    a = array("h")
+    a.frombytes(raw[: len(raw) // 2 * 2])
+    n = len(a) // 8000
+    if n <= dur:
+        return 0
+    e = []
+    for s in range(n):
+        chunk = a[s * 8000:(s + 1) * 8000]
+        e.append(sum(x * x for x in chunk) / 8000)
+    w = sum(e[:dur])
+    best, bi = w, 0
+    for i in range(1, n - dur + 1):
+        w += e[i + dur - 1] - e[i - 1]
+        if w > best:
+            best, bi = w, i
+    return bi
 
 
-async def get_tag_id(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    f = update.message.voice or update.message.audio
-    await update.message.reply_text("TAG_FILE_ID:\n" + f.file_id)
+def make_clip(src, out, start, dur=CLIP_SECONDS):
+    subprocess.run(
+        ["ffmpeg", "-y", "-ss", str(start), "-t", str(dur), "-i", src, "-vn",
+         "-af", f"afade=t=in:d=0.5,afade=t=out:st={dur - 1}:d=1",
+         "-c:a", "libopus", "-b:a", "48k", "-ar", "48000", "-ac", "1", out],
+        check=True, capture_output=True,
+    )
+
+
+def post_link(message_id):
+    if CHANNEL.startswith("@"):
+        return f"https://t.me/{CHANNEL.lstrip('@')}/{message_id}"
+    if CHANNEL.startswith("-100"):
+        return f"https://t.me/c/{CHANNEL[4:]}/{message_id}"
+    return None
+
+
+def full_caption():
+    sub = "👉Kanalga obuna bo’ling"
+    if CHANNEL_URL:
+        sub = f'<a href="{CHANNEL_URL}">{sub}</a>'
+    return (
+        "<blockquote>Kunila yaxshi o’tsin…❤️‍🔥</blockquote>\n"
+        "Reaksiya bosish esdan chiqmasin\n" + sub
+    )
 
 
 async def handle(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -70,62 +112,47 @@ async def handle(update: Update, context: ContextTypes.DEFAULT_TYPE):
             out = os.path.join(d, "cut.ogg")
             await tg_file.download_to_drive(src)
 
-            base = src
-            out_ext = ext or ".mp3"
-            if TAG_FILE_ID:
-                try:
-                    tag = os.path.join(d, "tag")
-                    mix = os.path.join(d, "mix.mp3")
-                    await (await context.bot.get_file(TAG_FILE_ID)).download_to_drive(tag)
-                    fc = (
-                        "[0:a]aresample=44100,aformat=channel_layouts=stereo[m];"
-                        "[1:a]aresample=44100,aformat=channel_layouts=stereo,"
-                        f"adelay={TAG_AT_MS}:all=1,volume=1.8,asplit=2[t1][t2];"
-                        "[m][t2]sidechaincompress=threshold=0.03:ratio=10:"
-                        "attack=20:release=400[duck];"
-                        "[duck][t1]amix=inputs=2:duration=first:normalize=0[mix]"
-                    )
-                    subprocess.run(
-                        ["ffmpeg", "-y", "-i", src, "-i", tag,
-                         "-filter_complex", fc, "-map", "[mix]", "-vn",
-                         "-c:a", "libmp3lame", "-b:a", "192k", mix],
-                        check=True, capture_output=True,
-                    )
-                    base = mix
-                    out_ext = ".mp3"
-                except Exception:
-                    await msg.reply_text("Ovoz qo'shib bo'lmadi, oddiy variant yuboriladi.")
+            start = await asyncio.to_thread(best_start, src)
+            await asyncio.to_thread(make_clip, src, out, start)
 
-            subprocess.run(
-                ["ffmpeg", "-y", "-i", base, "-t", "30", "-vn",
-                 "-c:a", "libopus", "-b:a", "48k", "-ar", "48000", "-ac", "1", out],
-                check=True, capture_output=True,
-            )
+            # 1) 45 soniyalik ovozli xabar
             with open(out, "rb") as fh:
-                await context.bot.send_voice(
-                    chat_id=CHANNEL, voice=fh, caption=VOICE_CAPTION
+                voice_msg = await context.bot.send_voice(
+                    chat_id=CHANNEL, voice=fh, caption=VOICE_TEXT
                 )
             await msg.reply_text("Voice yuborildi, to'liq qo'shiq yuklanmoqda...")
 
-            with open(base, "rb") as full:
-                await context.bot.send_audio(
+            # 2) to'liq qo'shiq
+            with open(src, "rb") as full:
+                full_msg = await context.bot.send_audio(
                     chat_id=CHANNEL,
                     audio=full,
                     title=title,
-                    performer=CHANNEL_LINK or None,
-                    filename=title + out_ext,
+                    performer=PERFORMER or None,
+                    caption=full_caption(),
+                    parse_mode=ParseMode.HTML,
+                    filename=title + (ext or ".mp3"),
                     read_timeout=120,
                     write_timeout=120,
                 )
+
+            # 3) voice tavsifidagi yozuvga to'liq qo'shiq havolasini biriktirish
+            link = post_link(full_msg.message_id)
+            if link:
+                try:
+                    await context.bot.edit_message_caption(
+                        chat_id=CHANNEL,
+                        message_id=voice_msg.message_id,
+                        caption=f'<a href="{link}">{VOICE_TEXT}</a>',
+                        parse_mode=ParseMode.HTML,
+                    )
+                except Exception as e:
+                    await msg.reply_text(f"Havolani biriktirib bo'lmadi: {e}")
         await msg.reply_text("Hammasi kanalga yuborildi ✅")
     except Exception as e:
         await msg.reply_text(f"Xato: {e}")
 
 
 app = ApplicationBuilder().token(TOKEN).build()
-app.add_handler(CommandHandler("tag", tag_reply))
-app.add_handler(
-    MessageHandler((filters.VOICE | filters.AUDIO) & filters.CaptionRegex(r"^/tag$"), get_tag_id)
-)
 app.add_handler(MessageHandler(filters.AUDIO | filters.Document.AUDIO, handle))
 app.run_polling()
