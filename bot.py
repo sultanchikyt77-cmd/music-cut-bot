@@ -90,8 +90,8 @@ def full_caption():
     if CHANNEL_URL:
         sub = f'<a href="{CHANNEL_URL}">{sub}</a>'
     return (
-        "<blockquote>Kunila yaxshi o’tsin…❤️‍🔥</blockquote>\n"
-        "Reaksiya bosish esdan chiqmasin\n" + sub
+        "<blockquote>Kunila yaxshi o’tsin…❤️‍🔥</blockquote>\n\n"
+        "Reaksiya bosish esdan chiqmasin ❤️\n\n" + sub
     )
 
 
