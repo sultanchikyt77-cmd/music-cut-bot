@@ -7,10 +7,13 @@ from array import array
 
 from telegram import Update
 from telegram.constants import ParseMode
-from telegram.ext import ApplicationBuilder, MessageHandler, filters, ContextTypes
+from telegram.ext import (
+    ApplicationBuilder, CommandHandler, MessageHandler, filters, ContextTypes,
+)
 
 TOKEN = os.environ["BOT_TOKEN"]
 CHANNEL = os.environ["CHANNEL_ID"]
+LOGO_FILE_ID = os.environ.get("LOGO_FILE_ID")
 CLIP_SECONDS = 45
 
 CHANNEL_URL = os.environ.get("CHANNEL_LINK") or (
@@ -44,7 +47,6 @@ def clean(text):
 
 
 def best_start(path, dur=CLIP_SECONDS):
-    """Eng baland (naqorot) qismning boshlanish soniyasi."""
     raw = subprocess.run(
         ["ffmpeg", "-v", "error", "-i", path, "-vn", "-ac", "1",
          "-ar", "8000", "-f", "s16le", "-"],
@@ -77,6 +79,15 @@ def make_clip(src, out, start, dur=CLIP_SECONDS):
     )
 
 
+def make_thumb(src, out):
+    subprocess.run(
+        ["ffmpeg", "-y", "-i", src, "-frames:v", "1",
+         "-vf", "scale=320:320:force_original_aspect_ratio=decrease",
+         "-q:v", "4", out],
+        check=True, capture_output=True,
+    )
+
+
 def post_link(message_id):
     if CHANNEL.startswith("@"):
         return f"https://t.me/{CHANNEL.lstrip('@')}/{message_id}"
@@ -100,6 +111,30 @@ def full_caption():
     ])
 
 
+async def logo_id(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    msg = update.message
+    if msg.photo:
+        fid = msg.photo[-1].file_id
+    elif msg.document:
+        fid = msg.document.file_id
+    else:
+        return
+    await msg.reply_text("LOGO_FILE_ID:\n" + fid)
+
+
+async def logo_reply(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    r = update.message.reply_to_message
+    fid = None
+    if r and r.photo:
+        fid = r.photo[-1].file_id
+    elif r and r.document:
+        fid = r.document.file_id
+    if fid:
+        await update.message.reply_text("LOGO_FILE_ID:\n" + fid)
+    else:
+        await update.message.reply_text("Rasmga reply qilib /logo deb yozing.")
+
+
 async def handle(update: Update, context: ContextTypes.DEFAULT_TYPE):
     msg = update.message
     f = msg.audio or msg.document
@@ -117,23 +152,34 @@ async def handle(update: Update, context: ContextTypes.DEFAULT_TYPE):
             out = os.path.join(d, "cut.ogg")
             await tg_file.download_to_drive(src)
 
+            thumb = None
+            if LOGO_FILE_ID:
+                try:
+                    logo = os.path.join(d, "logo")
+                    thumb_path = os.path.join(d, "thumb.jpg")
+                    await (await context.bot.get_file(LOGO_FILE_ID)).download_to_drive(logo)
+                    await asyncio.to_thread(make_thumb, logo, thumb_path)
+                    with open(thumb_path, "rb") as tf:
+                        thumb = tf.read()
+                except Exception:
+                    await msg.reply_text("Logoni tayyorlab bo'lmadi, logosiz yuboriladi.")
+
             start = await asyncio.to_thread(best_start, src)
             await asyncio.to_thread(make_clip, src, out, start)
 
-            # 1) 45 soniyalik ovozli xabar
             with open(out, "rb") as fh:
                 voice_msg = await context.bot.send_voice(
                     chat_id=CHANNEL, voice=fh, caption=VOICE_TEXT
                 )
             await msg.reply_text("Voice yuborildi, to'liq qo'shiq yuklanmoqda...")
 
-            # 2) to'liq qo'shiq
             with open(src, "rb") as full:
                 full_msg = await context.bot.send_audio(
                     chat_id=CHANNEL,
                     audio=full,
                     title=title,
                     performer=PERFORMER or None,
+                    thumbnail=thumb,
                     caption=full_caption(),
                     parse_mode=ParseMode.HTML,
                     filename=title + (ext or ".mp3"),
@@ -141,7 +187,6 @@ async def handle(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     write_timeout=120,
                 )
 
-            # 3) voice tavsifidagi yozuvga to'liq qo'shiq havolasini biriktirish
             link = post_link(full_msg.message_id)
             if link:
                 try:
@@ -159,5 +204,12 @@ async def handle(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 app = ApplicationBuilder().token(TOKEN).build()
+app.add_handler(CommandHandler("logo", logo_reply))
+app.add_handler(
+    MessageHandler(
+        (filters.PHOTO | filters.Document.IMAGE) & filters.CaptionRegex(r"^/logo$"),
+        logo_id,
+    )
+)
 app.add_handler(MessageHandler(filters.AUDIO | filters.Document.AUDIO, handle))
 app.run_polling()
